@@ -1,0 +1,151 @@
+{
+  "packages": [
+    {
+      "id": "ffmpeg-windows-x64",
+      "tools": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "platforms": [
+        "windows/amd64",
+        "windows/arm64"
+      ],
+      "version": "9.1",
+      "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+      "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+      "size": 119467219,
+      "format": "zip",
+      "files": [
+        {
+          "match": "*/bin/ffmpeg.exe",
+          "as": "ffmpeg.exe"
+        },
+        {
+          "match": "*/bin/ffprobe.exe",
+          "as": "ffprobe.exe"
+        }
+      ],
+      "license": "GPL-3.0 (gyan.dev essentials build)"
+    },
+    {
+      "id": "mediainfo-windows-x64",
+      "tools": [
+        "mediainfo"
+      ],
+      "platforms": [
+        "windows/amd64",
+        "windows/arm64"
+      ],
+      "version": "26.12",
+      "url": "https://mediaarea.net/download/binary/mediainfo/26.12/MediaInfo_CLI_26.12_Windows_x64.zip",
+      "sha256": "a293fb47f22d1bdb9226ac13217f7862358951fed6da088ce68898e864270f17",
+      "size": 5318309,
+      "format": "zip",
+      "files": [
+        {
+          "match": "MediaInfo.exe",
+          "as": "mediainfo.exe"
+        },
+        {
+          "match": "*.dll",
+          "optional": true
+        }
+      ],
+      "license": "BSD-2-Clause (MediaArea)"
+    },
+    {
+      "id": "ffmpeg-linux-x64",
+      "tools": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "platforms": [
+        "linux/amd64"
+      ],
+      "version": "9.1",
+      "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-linux64-gpl-9.1.tar.xz",
+      "sha256": "1baa4ab43583a6c9882e7c7e61ed3bf16f8f09254c9a4265d616c30fe1fdf173",
+      "size": 64532092,
+      "format": "tar.xz",
+      "files": [
+        {
+          "match": "*/bin/ffmpeg",
+          "as": "ffmpeg"
+        },
+        {
+          "match": "*/bin/ffprobe",
+          "as": "ffprobe"
+        }
+      ],
+      "license": "GPL-3.0 (BtbN FFmpeg-Builds, month-end build kept long term)"
+    },
+    {
+      "id": "ffmpeg-linux-arm64",
+      "tools": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "platforms": [
+        "linux/arm64"
+      ],
+      "version": "9.1",
+      "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-linuxarm64-gpl-9.1.tar.xz",
+      "sha256": "4d1269102e02fc809d6564c8c914b955e8210c7cda4a0ae6abaa8601a6388c0f",
+      "size": 54513760,
+      "format": "tar.xz",
+      "files": [
+        {
+          "match": "*/bin/ffmpeg",
+          "as": "ffmpeg"
+        },
+        {
+          "match": "*/bin/ffprobe",
+          "as": "ffprobe"
+        }
+      ],
+      "license": "GPL-3.0 (BtbN FFmpeg-Builds, month-end build kept long term)"
+    },
+    {
+      "id": "mediainfo-linux-x64",
+      "tools": [
+        "mediainfo"
+      ],
+      "platforms": [
+        "linux/amd64"
+      ],
+      "version": "26.12",
+      "url": "https://mediaarea.net/download/binary/mediainfo/26.12/MediaInfo_CLI_26.12_Lambda_x86_64.zip",
+      "sha256": "be2186e2588c39b534c5dc0d0e80dac91673e4a282f505a6d3b2f8262530c5dc",
+      "size": 8626505,
+      "format": "zip",
+      "files": [
+        {
+          "match": "bin/mediainfo",
+          "as": "mediainfo"
+        }
+      ],
+      "license": "BSD-2-Clause (MediaArea, static build for AWS Lambda)"
+    },
+    {
+      "id": "mediainfo-linux-arm64",
+      "tools": [
+        "mediainfo"
+      ],
+      "platforms": [
+        "linux/arm64"
+      ],
+      "version": "26.12",
+      "url": "https://mediaarea.net/download/binary/mediainfo/26.12/MediaInfo_CLI_26.12_Lambda_arm64.zip",
+      "sha256": "432d63df2f316d27cb91854040804f5b89af64786b59bc7ddfa97ab4dfeb20d9",
+      "size": 9092013,
+      "format": "zip",
+      "files": [
+        {
+          "match": "bin/mediainfo",
+          "as": "mediainfo"
+        }
+      ],
+      "license": "BSD-2-Clause (MediaArea, static build for AWS Lambda)"
+    }
+  ]
+}
