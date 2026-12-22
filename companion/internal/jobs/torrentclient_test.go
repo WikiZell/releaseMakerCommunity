@@ -1,0 +1,190 @@
+package jobs
+
+import (
+	"context"
+	"encoding/base64"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// fakeQbt is a qBittorrent 4 WebUI: login with a cookie, Referer check, resume (not start).
+type fakeQbt struct {
+	mu       sync.Mutex
+	calls    []string
+	added    map[string]string
+	deleteFs string
+}
+
+func (f *fakeQbt) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, r.Method+" "+r.URL.Path)
+	if !strings.HasPrefix(r.Header.Get("Referer"), "http://"+r.Host) {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if r.URL.Path == "/api/v2/auth/login" {
+		_ = r.ParseForm()
+		if r.PostForm.Get("username") == "admin" && r.PostForm.Get("password") == "secret" {
+			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "s1", Path: "/"})
+			_, _ = io.WriteString(w, "Ok.")
+			return
+		}
+		_, _ = io.WriteString(w, "Fails.")
+		return
+	}
+	if c, err := r.Cookie("SID"); err != nil || c.Value != "s1" {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+	switch r.URL.Path {
+	case "/api/v2/app/version":
+		_, _ = io.WriteString(w, "v4.6.7")
+	case "/api/v2/app/webapiVersion":
+		_, _ = io.WriteString(w, "2.9.3")
+	case "/api/v2/torrents/categories":
+		_, _ = io.WriteString(w, `{"movies":{"name":"movies","savePath":"/data/movies"}}`)
+	case "/api/v2/app/defaultSavePath":
+		_, _ = io.WriteString(w, "/data")
+	case "/api/v2/torrents/add":
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			http.Error(w, "bad", http.StatusBadRequest)
+			return
+		}
+		file, _, _ := r.FormFile("torrents")
+		data, _ := io.ReadAll(file)
+		f.added = map[string]string{
+			"torrent": string(data), "category": r.FormValue("category"),
+			"paused": r.FormValue("paused"), "autoTMM": r.FormValue("autoTMM"),
+			"skip_checking": r.FormValue("skip_checking"),
+		}
+		_, _ = io.WriteString(w, "Ok.")
+	case "/api/v2/torrents/info":
+		_, _ = io.WriteString(w, `[{"hash":"`+r.URL.Query().Get("hashes")+`","progress":1}]`)
+	case "/api/v2/torrents/resume", "/api/v2/torrents/recheck":
+		w.WriteHeader(http.StatusOK)
+	case "/api/v2/torrents/delete":
+		_ = r.ParseForm()
+		f.deleteFs = r.PostForm.Get("deleteFiles")
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+const testHash = "0123456789abcdef0123456789abcdef01234567"
+
+func call(t *testing.T, srv *httptest.Server, op string, extra map[string]any) (map[string]any, error) {
+	t.Helper()
+	params := map[string]any{
+		"client": "qbittorrent", "url": srv.URL + "/", "username": "admin", "password": "secret",
+		"op": op, "hash": testHash,
+	}
+	for k, v := range extra {
+		params[k] = v
+	}
+	return TorrentClientCall(context.Background(), Env{}, params)
+}
+
+func TestQbittorrentProbeAddStartRemove(t *testing.T) {
+	fake := &fakeQbt{}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+
+	out, err := call(t, srv, "probe", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out["version"] != "v4.6.7" || !strings.Contains(out["categories"].(string), "/data/movies") {
+		t.Fatalf("probe: %v", out)
+	}
+
+	torrent := base64.StdEncoding.EncodeToString([]byte("d4:infod4:name1:aee"))
+	if _, err := call(t, srv, "add", map[string]any{"torrent": torrent, "category": "movies"}); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"torrent": "d4:infod4:name1:aee", "category": "movies", "paused": "true",
+		"autoTMM": "true", "skip_checking": "false",
+	}
+	for k, v := range want {
+		if fake.added[k] != v {
+			t.Fatalf("add %s = %q, want %q", k, fake.added[k], v)
+		}
+	}
+
+	info, err := call(t, srv, "info", nil)
+	if err != nil || !strings.Contains(info["body"].(string), testHash) {
+		t.Fatalf("info: %v %v", info, err)
+	}
+	// qBittorrent 4 has no torrents/start: the companion falls back to resume.
+	if _, err := call(t, srv, "start", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(t, srv, "remove", map[string]any{"deleteFiles": "true"}); err != nil {
+		t.Fatal(err)
+	}
+	if fake.deleteFs != "false" {
+		t.Fatalf("remove must keep the files, sent deleteFiles=%q", fake.deleteFs)
+	}
+	joined := strings.Join(fake.calls, "\n")
+	if !strings.Contains(joined, "POST /api/v2/torrents/start") || !strings.Contains(joined, "POST /api/v2/torrents/resume") {
+		t.Fatalf("start fallback not used:\n%s", joined)
+	}
+}
+
+func TestQbittorrentRefusesBadInput(t *testing.T) {
+	fake := &fakeQbt{}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+
+	if _, err := call(t, srv, "probe", map[string]any{"password": "wrong"}); err == nil || err.(*Error).Code != "client_auth" {
+		t.Fatalf("wrong password: %v", err)
+	}
+	for _, bad := range []string{"ftp://x", "http://user:pw@host", "http://host/?a=1", "not a url"} {
+		if _, err := call(t, srv, "probe", map[string]any{"url": bad}); err == nil || err.(*Error).Code != "bad_params" {
+			t.Fatalf("url %q accepted: %v", bad, err)
+		}
+	}
+	if _, err := call(t, srv, "info", map[string]any{"hash": "../../etc"}); err == nil {
+		t.Fatal("bad hash accepted")
+	}
+	if _, err := call(t, srv, "shutdown", nil); err == nil {
+		t.Fatal("unknown op accepted")
+	}
+	if _, err := TorrentClientCall(context.Background(), Env{}, map[string]any{"client": "other"}); err == nil {
+		t.Fatal("unknown client accepted")
+	}
+	// A closed port is reported as unreachable, with the address.
+	srv.Close()
+	if _, err := call(t, srv, "probe", nil); err == nil || err.(*Error).Code != "client_unreachable" {
+		t.Fatalf("closed port: %v", err)
+	}
+}
+
+// TestQbittorrentLive reads (never changes) a real qBittorrent when RMC_QBT_URL is set.
+func TestQbittorrentLive(t *testing.T) {
+	url := os.Getenv("RMC_QBT_URL")
+	if url == "" {
+		t.Skip("RMC_QBT_URL not set")
+	}
+	out, err := TorrentClientCall(context.Background(), Env{}, map[string]any{
+		"client": "qbittorrent", "url": url, "op": "probe",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"version", "webapiVersion", "defaultSavePath"} {
+		t.Logf("%s = %v", k, out[k])
+	}
+	t.Logf("categories bytes = %d", len(out["categories"].(string)))
+	if _, err := TorrentClientCall(context.Background(), Env{}, map[string]any{
+		"client": "qbittorrent", "url": url, "op": "info", "hash": strings.Repeat("0", 40),
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

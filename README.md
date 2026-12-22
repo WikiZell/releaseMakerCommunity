@@ -154,7 +154,9 @@ Companions in a container or in a folder they cannot write to do not update them
 
 - It connects **out** to your server only; it opens no port on your computer.
 - It runs only a fixed list of jobs (list folders, MediaInfo, ffprobe, take frames, hash
-  files, write and read export files). It never runs commands the server sends.
+  files, write and read export files, and a fixed set of calls to your qBittorrent WebUI: read
+  its categories, add a torrent stopped, recheck, start, remove without deleting files). It
+  never runs commands the server sends.
 - Every path must be inside a folder you approved; links that lead outside are refused.
 - Its access token is kept in the system keychain and can be revoked from **Devices** at any
   time.
