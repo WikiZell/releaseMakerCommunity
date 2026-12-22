@@ -18,6 +18,15 @@ type fakeQbt struct {
 	calls    []string
 	added    map[string]string
 	deleteFs string
+	// v52 answers the login like qBittorrent 5.2+: 204, cookie QBT_SID_<port>.
+	v52 bool
+}
+
+func (f *fakeQbt) cookieName() string {
+	if f.v52 {
+		return "QBT_SID_8080"
+	}
+	return "SID"
 }
 
 func (f *fakeQbt) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -31,14 +40,18 @@ func (f *fakeQbt) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/api/v2/auth/login" {
 		_ = r.ParseForm()
 		if r.PostForm.Get("username") == "admin" && r.PostForm.Get("password") == "secret" {
-			http.SetCookie(w, &http.Cookie{Name: "SID", Value: "s1", Path: "/"})
+			http.SetCookie(w, &http.Cookie{Name: f.cookieName(), Value: "s1", Path: "/"})
+			if f.v52 {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 			_, _ = io.WriteString(w, "Ok.")
 			return
 		}
 		_, _ = io.WriteString(w, "Fails.")
 		return
 	}
-	if c, err := r.Cookie("SID"); err != nil || c.Value != "s1" {
+	if c, err := r.Cookie(f.cookieName()); err != nil || c.Value != "s1" {
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -163,6 +176,21 @@ func TestQbittorrentRefusesBadInput(t *testing.T) {
 	srv.Close()
 	if _, err := call(t, srv, "probe", nil); err == nil || err.(*Error).Code != "client_unreachable" {
 		t.Fatalf("closed port: %v", err)
+	}
+}
+
+func TestQbittorrentLoginOfVersion52(t *testing.T) {
+	fake := &fakeQbt{v52: true}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+	if _, err := call(t, srv, "probe", nil); err != nil {
+		t.Fatalf("a 204 login must be accepted: %v", err)
+	}
+	bad := map[string]any{"client": "qbittorrent", "url": srv.URL, "op": "probe",
+		"username": "admin", "password": "wrong"}
+	_, err := TorrentClientCall(context.Background(), Env{}, bad)
+	if e, ok := err.(*Error); !ok || e.Code != "client_auth" {
+		t.Fatalf("wrong password: %v", err)
 	}
 }
 

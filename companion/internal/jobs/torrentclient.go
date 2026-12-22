@@ -145,13 +145,21 @@ func (q *qbt) login(ctx context.Context, username, password string) error {
 	if err != nil {
 		return err
 	}
+	body := strings.TrimSpace(answer.Body)
 	switch {
 	case answer.Status == http.StatusForbidden:
 		return fail("client_auth", "qBittorrent refused this computer: too many failed logins, or its address is banned")
-	case answer.Status != http.StatusOK || strings.TrimSpace(answer.Body) != "Ok.":
+	// qBittorrent 4 and 5.0/5.1 answer 200 "Ok."; 5.2 and later answer 204 with no body.
+	case answer.Status == http.StatusNoContent, answer.Status == http.StatusOK && (body == "Ok." || body == ""):
+		return nil
+	case answer.Status == http.StatusOK && body == "Fails.", answer.Status == http.StatusUnauthorized:
 		return fail("client_auth", "qBittorrent did not accept the username or password")
+	default:
+		if len(body) > 200 {
+			body = body[:200]
+		}
+		return fail("client_http", "qBittorrent answered %d to the login: %s", answer.Status, body)
 	}
-	return nil
 }
 
 func ok(answer clientAnswer, err error) (clientAnswer, error) {
