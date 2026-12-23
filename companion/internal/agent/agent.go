@@ -25,6 +25,7 @@ import (
 	"releasemakercommunity/companion/internal/config"
 	"releasemakercommunity/companion/internal/doctor"
 	"releasemakercommunity/companion/internal/jobs"
+	"releasemakercommunity/companion/internal/load"
 	"releasemakercommunity/companion/internal/roots"
 	"releasemakercommunity/companion/internal/tools"
 	"releasemakercommunity/companion/internal/version"
@@ -32,6 +33,9 @@ import (
 
 // Protocol is the message format version this companion speaks.
 const Protocol = 1
+
+// loadInterval is how often the computer's load is sent to the web app.
+var loadInterval = 3 * time.Second
 
 // ErrReplaced means another copy of this companion connected with the same device token.
 var ErrReplaced = errors.New("another copy of this companion is connected for this device; close one of them")
@@ -213,6 +217,19 @@ func (a *Agent) session(ctx context.Context) error {
 					sent = now
 					_ = a.sendInfo(ctx, conn)
 				}
+			}
+		}
+	}()
+	go func() { // how busy this computer is, for the web app's status bar
+		meter := load.New()
+		tick := time.NewTicker(loadInterval)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				_ = writeJSON(ctx, conn, map[string]any{"type": "load", "load": meter.Read()})
 			}
 		}
 	}()

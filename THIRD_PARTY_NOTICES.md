@@ -15,6 +15,9 @@ here. Each keeps its own licence; the full texts are in the source of each compo
 | github.com/danieljoos/wincred | MIT |
 | github.com/godbus/dbus/v5 | BSD-2-Clause |
 | github.com/ulikunitz/xz | BSD-3-Clause |
+| github.com/shirou/gopsutil | BSD-3-Clause |
+| github.com/ebitengine/purego, github.com/tklauser/go-sysconf, github.com/tklauser/numcpus | Apache-2.0, BSD-3-Clause, Apache-2.0 |
+| github.com/yusufpapurcu/wmi, github.com/go-ole/go-ole, github.com/lufia/plan9stats, github.com/power-devops/perfstat | MIT, MIT, BSD-3-Clause, MIT |
 | github.com/dchest/jsmin (build tool of zenity) | MIT |
 
 ### Tools the companion downloads
@@ -42,6 +45,21 @@ Pillow (MIT-CMU); uvicorn (BSD-3-Clause). The exact versions are in `uv.lock`.
 
 React, React DOM (MIT); Vite (MIT); Tailwind CSS (MIT); lucide-react (ISC); zustand (MIT).
 The exact versions are in `frontend/package-lock.json`.
+
+## Artwork assets (cover info band)
+
+| Component | Licence |
+|---|---|
+| Flags: flag-icons 7.9.0 (converted to PNG) | MIT |
+| Font: Barlow Semi Condensed | OFL-1.1 |
+| Google Fonts for the cast image: Bangers, Bebas Neue, Cinzel, Comic Neue, Dela Gothic One, Exo 2, Fredoka, Montserrat, M PLUS Rounded 1c, Nunito, Orbitron, Oswald, Playfair Display, Poppins, Roboto Condensed (licences next to the files in `assets/fonts/google`) | OFL-1.1 |
+
+The licence texts are next to the files in `core/src/releasemaker_core/assets/`.
+
+The format logos in `assets/logos/` (Dolby, DTS, Blu-ray Disc, Ultra HD Blu-ray, DVD, HD DVD,
+HDR10+, FLAC, AAC, Opus, MP3, VVC, AV1, VP9, Xvid, DivX, x265) come from Wikimedia projects. They are
+trademarks of their owners and are used only to name the format of a file; no endorsement is
+implied. The other codec, source and resolution icons are original drawings.
 
 ## Data
 

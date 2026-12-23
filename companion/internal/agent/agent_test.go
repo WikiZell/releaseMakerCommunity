@@ -124,3 +124,33 @@ func TestRevokedTokenStopsTheAgent(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestAgentReportsTheComputerLoad(t *testing.T) {
+	old := loadInterval
+	loadInterval = 50 * time.Millisecond
+	defer func() { loadInterval = old }()
+	got := make(chan map[string]any, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		read(t, r.Context(), c) // hello
+		for {
+			if m := read(t, r.Context(), c); m["type"] == "load" {
+				got <- m
+				break
+			}
+		}
+		c.Close(4001, "unlinked")
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = (&Agent{Server: srv.URL, Token: "x"}).Run(ctx)
+	sample, _ := (<-got)["load"].(map[string]any)
+	if total, _ := sample["memTotal"].(float64); total <= 0 {
+		t.Fatalf("load: %v", sample)
+	}
+}
