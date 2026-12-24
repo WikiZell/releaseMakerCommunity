@@ -442,7 +442,7 @@ var JobKinds = []string{
 	"fs.list", "fs.stat", "fs.read", "fs.write", "fs.delete", "fs.hash",
 	"media.scan", "media.analyze", "media.frame", "media.ffprobe", "torrent.pieces",
 	"roots.remove", "tools.install", "companion.update",
-	"torrentclient.call",
+	"torrentclient.call", "torrentclient.create",
 }
 
 // changesInfo are the jobs after which the server's view of this companion is refreshed.
@@ -479,6 +479,8 @@ func Handle(ctx context.Context, env jobs.Env, kind string, params map[string]an
 		return jobs.ToolsInstall(ctx, env, params, progress)
 	case "torrentclient.call":
 		return jobs.TorrentClientCall(ctx, env, params)
+	case "torrentclient.create":
+		return jobs.TorrentClientCreate(ctx, env, params)
 	}
 	return nil, &jobs.Error{Code: "unknown_job", Message: fmt.Sprintf("this companion cannot run %q: update it", kind)}
 }

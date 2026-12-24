@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ type fakeQbt struct {
 	calls    []string
 	added    map[string]string
 	deleteFs string
+	created  url.Values
 	// v52 answers the login like qBittorrent 5.2+: 204, cookie QBT_SID_<port>.
 	v52 bool
 }
@@ -74,7 +76,7 @@ func (f *fakeQbt) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.added = map[string]string{
 			"torrent": string(data), "category": r.FormValue("category"),
 			"paused": r.FormValue("paused"), "autoTMM": r.FormValue("autoTMM"),
-			"skip_checking": r.FormValue("skip_checking"),
+			"skip_checking": r.FormValue("skip_checking"), "savepath": r.FormValue("savepath"),
 		}
 		_, _ = io.WriteString(w, "Ok.")
 	case "/api/v2/torrents/info":
@@ -84,8 +86,104 @@ func (f *fakeQbt) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/api/v2/torrents/delete":
 		_ = r.ParseForm()
 		f.deleteFs = r.PostForm.Get("deleteFiles")
+	case "/api/v2/app/getDirectoryContent":
+		if strings.HasPrefix(r.URL.Query().Get("dirPath"), `\\`) {
+			http.Error(w, "Invalid directory path", http.StatusBadRequest)
+			return
+		}
+		if r.URL.Query().Get("dirPath") != "/releases/SEED/X" || r.URL.Query().Get("withMetadata") != "true" {
+			http.Error(w, "Directory does not exist", http.StatusNotFound)
+			return
+		}
+		_, _ = io.WriteString(w, `[{"name":"a.mkv","size":3,"type":"file"}]`)
+	case "/api/v2/torrentcreator/addTask":
+		_ = r.ParseForm()
+		f.created = r.PostForm
+		_, _ = io.WriteString(w, `{"taskID":"`+testTask+`"}`)
+	case "/api/v2/torrentcreator/status":
+		_, _ = io.WriteString(w, `[{"taskID":"`+r.URL.Query().Get("taskID")+`","status":"Finished"}]`)
+	case "/api/v2/torrentcreator/torrentFile":
+		_, _ = w.Write([]byte{'d', 0xff, 0x00, 'e'})
+	case "/api/v2/torrentcreator/deleteTask":
+		http.NotFound(w, r)
 	default:
 		http.NotFound(w, r)
+	}
+}
+
+const testTask = "012ac1d2-b0ce-41ec-9e63-b735d0550cf6"
+
+func TestQbittorrentCreatesTheHashes(t *testing.T) {
+	fake := &fakeQbt{}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+	create := func(op string, extra map[string]any) (map[string]any, error) {
+		params := map[string]any{
+			"client": "qbittorrent", "url": srv.URL, "username": "admin", "password": "secret", "op": op,
+		}
+		for k, v := range extra {
+			params[k] = v
+		}
+		return TorrentClientCreate(context.Background(), Env{}, params)
+	}
+	out, err := create("list", map[string]any{"path": "/releases/SEED/X"})
+	if err != nil || out["exists"] != true || !strings.Contains(out["body"].(string), "a.mkv") {
+		t.Fatalf("list: %v %v", out, err)
+	}
+	if out, err = create("list", map[string]any{"path": "/nope"}); err != nil || out["exists"] != false {
+		t.Fatalf("missing folder: %v %v", out, err)
+	}
+	if out, err = create("list", map[string]any{"path": `\\nas\x`}); err != nil || out["exists"] != false {
+		t.Fatalf("a path of another system: %v %v", out, err)
+	}
+	out, err = create("start", map[string]any{"path": "/releases/SEED/X", "pieceLength": float64(1 << 20)})
+	if err != nil || !strings.Contains(out["body"].(string), testTask) {
+		t.Fatalf("start: %v %v", out, err)
+	}
+	for k, v := range map[string]string{
+		"sourcePath": "/releases/SEED/X", "pieceSize": "1048576", "format": "v1", "private": "true",
+		"startSeeding": "false", "optimizeAlignment": "false", "paddedFileSizeLimit": "-1",
+		"ignoreDotfiles": "false", "trackers": "",
+	} {
+		if fake.created.Get(k) != v {
+			t.Fatalf("addTask %s = %q, want %q", k, fake.created.Get(k), v)
+		}
+	}
+	task := map[string]any{"task": testTask}
+	if out, err = create("status", task); err != nil || !strings.Contains(out["body"].(string), "Finished") {
+		t.Fatalf("status: %v %v", out, err)
+	}
+	out, err = create("file", task)
+	if err != nil || out["torrent"] != base64.StdEncoding.EncodeToString([]byte{'d', 0xff, 0x00, 'e'}) {
+		t.Fatalf("file: %v %v", out, err)
+	}
+	// A task the client no longer knows is already gone.
+	if _, err = create("cancel", task); err != nil {
+		t.Fatal(err)
+	}
+	for op, bad := range map[string]map[string]any{
+		"list":   {"path": "relative/x"},
+		"start":  {"path": "/x", "pieceLength": float64(1000)},
+		"status": {"task": "../x"},
+		"delete": {},
+	} {
+		if _, err := create(op, bad); err == nil || err.(*Error).Code != "bad_params" {
+			t.Fatalf("%s accepted %v: %v", op, bad, err)
+		}
+	}
+	// Seeding what the client hashed: in its own folder, without a second check.
+	torrent := base64.StdEncoding.EncodeToString([]byte("d4:infod4:name1:aee"))
+	if _, err := call(t, srv, "add", map[string]any{
+		"torrent": torrent, "category": "movies", "savePath": "/releases/SEED", "hashedHere": true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range map[string]string{
+		"skip_checking": "true", "savepath": "/releases/SEED", "autoTMM": "false", "paused": "true",
+	} {
+		if fake.added[k] != v {
+			t.Fatalf("add %s = %q, want %q", k, fake.added[k], v)
+		}
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -25,9 +26,13 @@ const (
 	maxClientResponse  = 4 << 20
 	maxTorrentFile     = 10 << 20
 	maxClientParamText = 512
+	maxClientPath      = 4096
 )
 
-var infoHash = regexp.MustCompile(`^[0-9a-fA-F]{40}$|^[0-9a-fA-F]{64}$`)
+var (
+	infoHash = regexp.MustCompile(`^[0-9a-fA-F]{40}$|^[0-9a-fA-F]{64}$`)
+	taskID   = regexp.MustCompile(`^[0-9a-fA-F-]{8,64}$`)
+)
 
 // TorrentClientCall runs one operation against a torrent client in the user's network.
 func TorrentClientCall(ctx context.Context, env Env, params map[string]any) (map[string]any, error) {
@@ -39,9 +44,23 @@ func TorrentClientCall(ctx context.Context, env Env, params map[string]any) (map
 	return nil, fail("bad_params", "unknown torrent client %q", client)
 }
 
+// TorrentClientCreate runs one step of making a torrent with the client itself: the client
+// lists a folder it sees, hashes the files where they are, and hands over the result. The
+// server builds the final .torrent, so trackers and options never pass through here.
+func TorrentClientCreate(ctx context.Context, env Env, params map[string]any) (map[string]any, error) {
+	client, _ := params["client"].(string)
+	switch client {
+	case "qbittorrent":
+		return qbittorrentCreate(ctx, params)
+	}
+	return nil, fail("bad_params", "unknown torrent client %q", client)
+}
+
 type qbt struct {
 	base *url.URL
 	http *http.Client
+	// limit caps the answer read from the client (0: maxClientResponse).
+	limit int64
 }
 
 func clientText(params map[string]any, key string, max int) (string, error) {
@@ -125,7 +144,17 @@ func (q *qbt) do(ctx context.Context, method, path string, query url.Values, bod
 		return clientAnswer{}, fail("client_unreachable", "qBittorrent at %s cannot be reached from this computer: %v", origin, err)
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, maxClientResponse))
+	limit := q.limit
+	if limit == 0 {
+		limit = maxClientResponse
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return clientAnswer{}, fail("client_unreachable", "qBittorrent at %s stopped answering: %v", origin, err)
+	}
+	if int64(len(data)) > limit {
+		return clientAnswer{}, fail("client_http", "qBittorrent's answer is too long")
+	}
 	return clientAnswer{Status: resp.StatusCode, Body: string(data)}, nil
 }
 
@@ -179,12 +208,12 @@ func ok(answer clientAnswer, err error) (clientAnswer, error) {
 	return answer, nil
 }
 
-func qbittorrentCall(ctx context.Context, params map[string]any) (map[string]any, error) {
+// session opens the client with the login the job carries.
+func session(ctx context.Context, params map[string]any) (*qbt, error) {
 	q, err := newQbt(params)
 	if err != nil {
 		return nil, err
 	}
-	op, _ := params["op"].(string)
 	username, err := clientText(params, "username", maxClientParamText)
 	if err != nil {
 		return nil, err
@@ -193,6 +222,112 @@ func qbittorrentCall(ctx context.Context, params map[string]any) (map[string]any
 	if err != nil {
 		return nil, err
 	}
+	return q, q.login(ctx, username, password)
+}
+
+// clientPath is an absolute path as the client sees it ("/data/x", "C:\\x", "\\\\nas\\x").
+func clientPath(params map[string]any, key string) (string, error) {
+	p, err := clientText(params, key, maxClientPath)
+	if err != nil {
+		return "", err
+	}
+	drive := len(p) > 2 && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
+	if strings.ContainsRune(p, 0) || !(strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\\`) || drive) {
+		return "", fail("bad_params", "%s must be an absolute path of the client", key)
+	}
+	return p, nil
+}
+
+func qbittorrentCreate(ctx context.Context, params map[string]any) (map[string]any, error) {
+	op, _ := params["op"].(string)
+	task, _ := params["task"].(string)
+	path, pieceSize := "", int64(0)
+	var err error
+	switch op {
+	case "list", "start":
+		if path, err = clientPath(params, "path"); err != nil {
+			return nil, err
+		}
+		if op == "start" {
+			pieceSize, err = intParam(params, "pieceLength", 0)
+			if err != nil {
+				return nil, err
+			}
+			if pieceSize < 16<<10 || pieceSize > 128<<20 || pieceSize&(pieceSize-1) != 0 {
+				return nil, fail("bad_params", "pieceLength must be a power of two between 16 KiB and 128 MiB")
+			}
+		}
+	case "status", "file", "cancel":
+		if !taskID.MatchString(task) {
+			return nil, fail("bad_params", "task must be a task of the client")
+		}
+	default:
+		return nil, fail("bad_params", "unknown qBittorrent operation %q", op)
+	}
+	q, err := session(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+
+	switch op {
+	case "list":
+		answer, err := q.get(ctx, "app/getDirectoryContent", url.Values{"dirPath": {path}, "withMetadata": {"true"}})
+		if err == nil && (answer.Status == http.StatusNotFound || answer.Status == http.StatusBadRequest) {
+			// 400: not a path of the client's own system. 404 is also what a
+			// qBittorrent without this call answers: the server knows the version.
+			return map[string]any{"exists": false}, nil
+		}
+		if answer, err = ok(answer, err); err != nil {
+			return nil, err
+		}
+		return map[string]any{"exists": true, "body": answer.Body}, nil
+
+	case "start":
+		answer, err := ok(q.form(ctx, "torrentcreator/addTask", url.Values{
+			"sourcePath": {path},
+			"pieceSize":  {strconv.FormatInt(pieceSize, 10)},
+			"format":     {"v1"},
+			// Plain v1 pieces: no padding files, no reordering, nothing left out.
+			"optimizeAlignment":   {"false"},
+			"paddedFileSizeLimit": {"-1"},
+			"ignoreDotfiles":      {"false"},
+			// Only the hashes are used; nothing is announced or seeded from this task.
+			"private":      {"true"},
+			"startSeeding": {"false"},
+		}))
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"body": answer.Body}, nil
+
+	case "status":
+		answer, err := ok(q.get(ctx, "torrentcreator/status", url.Values{"taskID": {task}}))
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"body": answer.Body}, nil
+
+	case "file":
+		q.limit = maxTorrentFile
+		answer, err := ok(q.get(ctx, "torrentcreator/torrentFile", url.Values{"taskID": {task}}))
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"torrent": base64.StdEncoding.EncodeToString([]byte(answer.Body))}, nil
+	}
+	// cancel: stops the task and forgets it; it never touches the files.
+	answer, err := q.form(ctx, "torrentcreator/deleteTask", url.Values{"taskID": {task}})
+	if err == nil && answer.Status == http.StatusNotFound {
+		return map[string]any{}, nil
+	}
+	if _, err := ok(answer, err); err != nil {
+		return nil, err
+	}
+	return map[string]any{}, nil
+}
+
+func qbittorrentCall(ctx context.Context, params map[string]any) (map[string]any, error) {
+	op, _ := params["op"].(string)
 	hash := ""
 	if op != "probe" && op != "add" {
 		hash, _ = params["hash"].(string)
@@ -201,7 +336,8 @@ func qbittorrentCall(ctx context.Context, params map[string]any) (map[string]any
 		}
 		hash = strings.ToLower(hash)
 	}
-	if err := q.login(ctx, username, password); err != nil {
+	q, err := session(ctx, params)
+	if err != nil {
 		return nil, err
 	}
 	hashes := url.Values{"hashes": {hash}}
@@ -248,6 +384,19 @@ func qbittorrentCall(ctx context.Context, params map[string]any) (map[string]any
 			"skip_checking": "false",
 			"autoTMM":       "true",
 			"category":      category,
+		}
+		if boolParam(params, "hashedHere") {
+			// The client has just hashed these very files: no second check.
+			fields["skip_checking"] = "true"
+			fields["contentLayout"] = "Original"
+		}
+		if v, _ := params["savePath"].(string); v != "" {
+			folder, err := clientPath(params, "savePath")
+			if err != nil {
+				return nil, err
+			}
+			fields["autoTMM"] = "false"
+			fields["savepath"] = folder
 		}
 		for name, value := range fields {
 			_ = form.WriteField(name, value)
