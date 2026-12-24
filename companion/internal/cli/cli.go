@@ -44,7 +44,8 @@ Commands:
   roots list                    folders the web app may read on this computer
   roots add <path> [--name N]   approve a folder
   roots remove <id|path>        stop sharing a folder
-  roots lock | unlock           forbid / allow choosing folders from the web app (default: allowed)
+  roots lock | unlock           forbid / allow removing folders from the web app (default: allowed)
+  export-folder [path | clear]  show, choose or clear the folder exported releases go to
   deps install [--force]        download ffmpeg, ffprobe and MediaInfo (checksum-verified)
   deps status | doctor [--json] check ffmpeg, ffprobe and MediaInfo
   autostart on [--headless]     start at sign-in (tray icon, or the agent when headless)
@@ -106,6 +107,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runAgent(stdout, stderr)
 	case "roots":
 		return runRoots(rest, stdout, stderr)
+	case "export-folder":
+		return runExportFolder(rest, stdout, stderr)
 	case "autostart":
 		return runAutostart(rest, stdout, stderr)
 	case "update":
@@ -230,7 +233,7 @@ func runPair(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "Linked as %q to %s (account %s).\n", cfg.DeviceName, cfg.Server, cfg.Username)
 	if len(cfg.Roots) == 0 {
-		fmt.Fprintln(stdout, "Next: choose the folders to share on the web app's Devices page (Add folder).")
+		fmt.Fprintln(stdout, "Next: choose the folders to share: rmc-companion roots add <path>")
 	}
 	if missing := app.MissingTools(); len(missing) > 0 {
 		fmt.Fprintf(stdout, "Missing tools: %s. Run `rmc-companion deps install`.\n", strings.Join(missing, ", "))
@@ -272,7 +275,7 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 	} else {
 		fmt.Fprintln(stdout, "Start it now: rmc-companion run (or sign out and in again).")
 	}
-	fmt.Fprintln(stdout, "From here on, choose folders and work only from the web app.")
+	fmt.Fprintln(stdout, "Share folders with `rmc-companion roots add <path>` or the tray icon; everything else is on the website.")
 	return 0
 }
 
@@ -305,6 +308,9 @@ func runStatus(stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(stdout, "Folders:")
 	printRoots(stdout, cfg)
+	if cfg.ExportPath != "" {
+		fmt.Fprintln(stdout, "Export folder:", cfg.ExportPath)
+	}
 	fmt.Fprintln(stdout, "Tools:")
 	if runDoctor(nil, stdout, stderr) != 0 {
 		code = 1
@@ -328,7 +334,7 @@ func runAgent(stdout, stderr io.Writer) int {
 		return 1
 	}
 	if len(cfg.Roots) == 0 {
-		fmt.Fprintln(stdout, "No folder approved yet: choose one on the web app's Devices page.")
+		fmt.Fprintln(stdout, "No folder approved yet: rmc-companion roots add <path>")
 	}
 	ag.OnActivity = func(list []agent.Activity) { logf("activity: %s", agent.Summary(list)) }
 	lastUpdate := agent.UpdateState("")
@@ -439,14 +445,44 @@ func runRoots(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		if cfg.LocalOnly {
-			fmt.Fprintln(stdout, "Locked: approved folders can only be changed on this computer.")
+			fmt.Fprintln(stdout, "Locked: the web app cannot remove approved folders.")
 		} else {
-			fmt.Fprintln(stdout, "Unlocked: approved folders can be chosen from the web app (Devices).")
+			fmt.Fprintln(stdout, "Unlocked: the web app may stop sharing a folder (it can never add one).")
 		}
 		return 0
 	}
 	fmt.Fprintln(stderr, "usage: rmc-companion roots list|add|remove|lock|unlock")
 	return 2
+}
+
+func runExportFolder(args []string, stdout, stderr io.Writer) int {
+	switch {
+	case len(args) == 0:
+		path, _ := app.ExportFolder()
+		if path == "" {
+			path = "(not chosen)"
+		}
+		fmt.Fprintln(stdout, path)
+		return 0
+	case len(args) > 1:
+		fmt.Fprintln(stderr, "usage: rmc-companion export-folder [<path> | clear]")
+		return 2
+	}
+	dir := args[0]
+	if dir == "clear" {
+		dir = ""
+	}
+	cfg, err := app.ChooseExportFolder(dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "export-folder:", err)
+		return 1
+	}
+	if cfg.ExportPath == "" {
+		fmt.Fprintln(stdout, "No export folder.")
+	} else {
+		fmt.Fprintf(stdout, "Exported releases go to %s (the folder is approved).\n", cfg.ExportPath)
+	}
+	return 0
 }
 
 // --------------------------------------------------------------- autostart

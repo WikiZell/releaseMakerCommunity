@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 
 	"releasemakercommunity/companion/internal/agent"
@@ -61,6 +62,7 @@ func Pair(ctx context.Context, rawServer, name string, show func(code, url strin
 	if err := secret.Store(server, linked.Token); err != nil {
 		return nil, fmt.Errorf("could not store the device token: %w", err)
 	}
+	cfg.ExportChanged = cfg.ExportPath != "" // the server does not know it for the new link
 	cfg.Server, cfg.DeviceID, cfg.DeviceName, cfg.Username = server, linked.DeviceID, linked.DeviceName, linked.Username
 	if err := config.Save(cfg); err != nil {
 		return nil, err
@@ -80,6 +82,7 @@ func Unpair() error {
 		}
 	}
 	cfg.Server, cfg.DeviceID, cfg.DeviceName, cfg.Username = "", "", "", ""
+	cfg.ExportChanged = cfg.ExportPath != "" // tell the next account's server
 	return config.Save(cfg)
 }
 
@@ -111,9 +114,11 @@ func NewAgent(logf func(string, ...any), onState func(agent.State, string)) (*ag
 			}
 			return nil
 		},
-		Manage:  Manager{},
-		Logf:    logf,
-		OnState: onState,
+		ExportFolder:    ExportFolder,
+		SetExportFolder: setExportFolder,
+		Manage:          Manager{},
+		Logf:            logf,
+		OnState:         onState,
 		AutoUpdate: func() bool {
 			c, err := config.Load()
 			return err != nil || c.AutoUpdates()
@@ -123,26 +128,58 @@ func NewAgent(logf func(string, ...any), onState func(agent.State, string)) (*ag
 	return a, cfg, nil
 }
 
+// ExportFolder is this computer's export folder and whether the server must still be told.
+func ExportFolder() (path string, changed bool) {
+	cfg, err := config.Load()
+	if err != nil {
+		return "", false
+	}
+	return cfg.ExportPath, cfg.ExportChanged
+}
+
+// ChooseExportFolder makes dir the export folder ("" for none), approving it when it is not
+// inside an approved folder yet. It is only called for a choice made on this computer.
+func ChooseExportFolder(dir string) (*config.Config, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	if dir != "" {
+		if dir, err = filepath.Abs(dir); err != nil {
+			return nil, err
+		}
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("not a folder: %s", dir)
+		}
+		if !roots.New(cfg.Roots).Contains(dir) {
+			if _, err := roots.Add(cfg, dir, ""); err != nil {
+				return nil, err
+			}
+		}
+	}
+	cfg.ExportPath, cfg.ExportChanged = dir, true
+	return cfg, config.Save(cfg)
+}
+
+// setExportFolder keeps what the server says is the export folder (it may have been chosen on
+// the website). It never approves a folder.
+func setExportFolder(path string) {
+	cfg, err := config.Load()
+	if err != nil || (cfg.ExportPath == path && !cfg.ExportChanged) {
+		return
+	}
+	cfg.ExportPath, cfg.ExportChanged = path, false
+	_ = config.Save(cfg)
+}
+
 // Manager applies the changes the web app may make to this companion's own settings.
 type Manager struct{}
 
-// Remote reports whether the web app may choose the approved folders.
+// Remote reports whether the web app may remove approved folders.
 func (Manager) Remote() bool {
 	cfg, err := config.Load()
 	return err == nil && !cfg.LocalOnly
-}
-
-// AddRoot approves a folder and saves the configuration.
-func (Manager) AddRoot(path, name string) (config.Root, error) {
-	cfg, err := config.Load()
-	if err != nil {
-		return config.Root{}, err
-	}
-	root, err := roots.Add(cfg, path, name)
-	if err != nil {
-		return config.Root{}, err
-	}
-	return root, config.Save(cfg)
 }
 
 // RemoveRoot stops sharing a folder (by id only: the web app never matches by path).

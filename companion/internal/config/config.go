@@ -31,8 +31,12 @@ type Config struct {
 	DeviceName string `json:"deviceName,omitempty"`
 	Username   string `json:"username,omitempty"`
 	Roots      []Root `json:"roots"`
-	// LocalOnly stops the web app from choosing the approved folders (they can then only be
-	// changed with the CLI or the tray on this computer).
+	// ExportPath is the folder exported releases go to ("" = none), as the server knows it.
+	ExportPath string `json:"exportPath,omitempty"`
+	// ExportChanged: ExportPath was chosen on this computer and the server was not told yet.
+	ExportChanged bool `json:"exportChanged,omitempty"`
+	// LocalOnly stops the web app from removing approved folders. Approving one is only
+	// possible on this computer, with the CLI or the tray.
 	LocalOnly bool `json:"localOnly,omitempty"`
 	// ManualUpdates stops the companion from following the server's version on its own
 	// (updates can still be started from the web app, the tray or "rmc-companion update").

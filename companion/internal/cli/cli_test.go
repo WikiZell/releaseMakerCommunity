@@ -108,3 +108,25 @@ func TestPairRejectsPlainHTTP(t *testing.T) {
 		t.Fatalf("code=%d err=%q", code, errOut)
 	}
 }
+
+func TestExportFolderIsApprovedAndCleared(t *testing.T) {
+	config.SetDir(t.TempDir())
+	t.Cleanup(func() { config.SetDir("") })
+	dir := t.TempDir()
+	if code, _, errOut := run("export-folder", dir); code != 0 {
+		t.Fatalf("choose: %s", errOut)
+	}
+	cfg, err := config.Load()
+	if err != nil || len(cfg.Roots) != 1 || cfg.ExportPath == "" || !cfg.ExportChanged {
+		t.Fatalf("not saved and approved: %+v %v", cfg, err)
+	}
+	if code, _, _ := run("export-folder", filepath.Join(dir, "missing")); code != 1 {
+		t.Fatal("a missing folder must be refused")
+	}
+	if code, out, _ := run("export-folder", "clear"); code != 0 || !strings.Contains(out, "No export folder") {
+		t.Fatalf("clear: %s", out)
+	}
+	if cfg, _ = config.Load(); cfg.ExportPath != "" || len(cfg.Roots) != 1 {
+		t.Fatalf("clearing keeps the folder approved: %+v", cfg)
+	}
+}

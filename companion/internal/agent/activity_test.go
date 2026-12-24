@@ -13,7 +13,6 @@ func TestDescribeShowsOnlyLongJobsWithTheFileName(t *testing.T) {
 		{"media.scan", map[string]any{"files": []any{"a.mkv", "b.mkv", "c.mkv"}}, "Reading media files: a.mkv +2"},
 		{"tools.install", map[string]any{}, "Installing ffmpeg and MediaInfo"},
 		{"fs.list", map[string]any{"path": "/x"}, ""},
-		{"host.browse", map[string]any{"path": "/x"}, ""},
 	}
 	for _, c := range cases {
 		if got := describe(c.kind, c.params); got != c.want {

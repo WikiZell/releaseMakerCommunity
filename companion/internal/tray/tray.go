@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -68,23 +69,24 @@ func Run() {
 }
 
 type trayApp struct {
-	mu          sync.Mutex
-	stop        context.CancelFunc
-	busy        bool
-	status      *systray.MenuItem
-	pair        *systray.MenuItem
-	unpair      *systray.MenuItem
-	openWeb     *systray.MenuItem
-	rootItems   []*systray.MenuItem
-	noRoots     *systray.MenuItem
-	toolItems   map[string]*systray.MenuItem
-	installItem *systray.MenuItem
-	statusText  string
-	activity    *systray.MenuItem
-	activityRow []*systray.MenuItem
-	ag          *agent.Agent
-	updStatus   *systray.MenuItem
-	updNow      *systray.MenuItem
+	mu                                 sync.Mutex
+	stop                               context.CancelFunc
+	busy                               bool
+	status                             *systray.MenuItem
+	pair                               *systray.MenuItem
+	unpair                             *systray.MenuItem
+	openWeb                            *systray.MenuItem
+	rootItems                          []*systray.MenuItem
+	noRoots                            *systray.MenuItem
+	exportNow, exportOpen, exportClear *systray.MenuItem
+	toolItems                          map[string]*systray.MenuItem
+	installItem                        *systray.MenuItem
+	statusText                         string
+	activity                           *systray.MenuItem
+	activityRow                        []*systray.MenuItem
+	ag                                 *agent.Agent
+	updStatus                          *systray.MenuItem
+	updNow                             *systray.MenuItem
 	// set before systray.Quit when an update was installed
 	restartAfterQuit bool
 	// the installed tray program to start once this one has closed
@@ -128,6 +130,13 @@ func (t *trayApp) ready() {
 	addRoot := folders.AddSubMenuItem("Add folder…", "")
 	removeRoot := folders.AddSubMenuItem("Remove folder…", "")
 
+	exports := systray.AddMenuItem("Export folder", "Where exported releases are saved on this computer")
+	t.exportNow = exports.AddSubMenuItem("(not chosen)", "")
+	t.exportNow.Disable()
+	chooseExport := exports.AddSubMenuItem("Choose folder…", "")
+	t.exportOpen = exports.AddSubMenuItem("Open folder", "")
+	t.exportClear = exports.AddSubMenuItem("Stop using", "The files in it stay")
+
 	toolsMenu := systray.AddMenuItem("Local tools", "ffmpeg, ffprobe, MediaInfo")
 	t.toolItems = map[string]*systray.MenuItem{}
 	for _, name := range tools.All {
@@ -151,8 +160,8 @@ func (t *trayApp) ready() {
 	startup, _ := autostart.Current()
 	t.loginItem = settings.AddSubMenuItemCheckbox("Start at sign-in", "Open the companion when you sign in", startup.Enabled)
 	loginItem := t.loginItem
-	t.webRoots = settings.AddSubMenuItemCheckbox("Let the website choose folders",
-		"Devices → Add folder on the website; off: only from this menu", cfgNow == nil || !cfgNow.LocalOnly)
+	t.webRoots = settings.AddSubMenuItemCheckbox("Let the website stop sharing folders",
+		"The website can never add a folder; off: it cannot remove one either", cfgNow == nil || !cfgNow.LocalOnly)
 	details := settings.AddSubMenuItem("Details…", "Link, folders, tools and where the files are")
 	openLog := settings.AddSubMenuItem("Open the log", "What the companion did, for troubleshooting")
 	t.unpair = settings.AddSubMenuItem("Unlink this computer", "")
@@ -182,6 +191,14 @@ func (t *trayApp) ready() {
 				go t.doAddRoot()
 			case <-removeRoot.ClickedCh:
 				go t.doRemoveRoot()
+			case <-chooseExport.ClickedCh:
+				go t.doChooseExport()
+			case <-t.exportOpen.ClickedCh:
+				if cfg, err := config.Load(); err == nil && cfg.ExportPath != "" {
+					openURL(cfg.ExportPath)
+				}
+			case <-t.exportClear.ClickedCh:
+				t.setExport("")
 			case <-t.installItem.ClickedCh:
 				go t.doInstall(true)
 			case <-recheck.ClickedCh:
@@ -282,6 +299,7 @@ func (t *trayApp) refreshAll() {
 		t.setStatus("Not linked")
 	}
 	t.refreshRoots(cfg)
+	t.refreshExport(cfg)
 	t.refreshTools()
 }
 
@@ -299,6 +317,18 @@ func (t *trayApp) refreshRoots(cfg *config.Config) {
 			it.Hide()
 		}
 	}
+}
+
+func (t *trayApp) refreshExport(cfg *config.Config) {
+	if cfg.ExportPath == "" {
+		t.exportNow.SetTitle("(not chosen)")
+		t.exportOpen.Hide()
+		t.exportClear.Hide()
+		return
+	}
+	t.exportNow.SetTitle(cfg.ExportPath)
+	t.exportOpen.Show()
+	t.exportClear.Show()
 }
 
 func (t *trayApp) refreshTools() {
@@ -353,6 +383,11 @@ func (t *trayApp) startAgent() {
 	_ = cfg
 	ag.OnActivity = t.showActivity
 	ag.OnUpdate = t.showUpdate
+	ag.OnExportFolder = func() { // chosen on the website
+		if cfg, err := config.Load(); err == nil {
+			t.refreshExport(cfg)
+		}
+	}
 	ag.Restart = func() error {
 		t.mu.Lock()
 		t.restartAfterQuit = true
@@ -468,6 +503,30 @@ func (t *trayApp) doAddRoot() {
 		return
 	}
 	t.refreshRoots(cfg)
+	t.notifyAgent(false)
+}
+
+func (t *trayApp) doChooseExport() {
+	options := []zenity.Option{zenity.Title("Choose the folder for exported releases"), zenity.Directory()}
+	if cfg, err := config.Load(); err == nil && cfg.ExportPath != "" {
+		options = append(options, zenity.Filename(cfg.ExportPath+string(os.PathSeparator)))
+	}
+	dir, err := zenity.SelectFile(options...)
+	if err != nil || dir == "" {
+		return
+	}
+	t.setExport(dir)
+}
+
+func (t *trayApp) setExport(dir string) {
+	cfg, err := app.ChooseExportFolder(dir)
+	if err != nil {
+		go zenity.Error(err.Error(), zenity.Title(title))
+		return
+	}
+	t.log.Printf("export folder: %q", cfg.ExportPath)
+	t.refreshRoots(cfg) // choosing it approves it
+	t.refreshExport(cfg)
 	t.notifyAgent(false)
 }
 

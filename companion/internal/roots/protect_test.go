@@ -37,9 +37,6 @@ func TestProtectedFolderIsNeverReachableInsideARoot(t *testing.T) {
 	if err := Shareable(realSecret); !errors.Is(err, ErrProtected) {
 		t.Fatalf("a protected folder cannot be shared, got %v", err)
 	}
-	if Browsable(realSecret) {
-		t.Fatal("a protected folder must not be listed")
-	}
 }
 
 func TestSystemFoldersCannotBeShared(t *testing.T) {

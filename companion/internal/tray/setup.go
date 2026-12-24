@@ -99,7 +99,7 @@ func (t *trayApp) welcome() {
 	}
 
 	if zenity.Question("All set.\n\nThe website only sees folders you share. Share one now?\n"+
-		"(You can also do it on the website: Devices → Add folder.)",
+		"(You can do it later from the icon: Approved folders → Add folder…)",
 		zenity.Title(title), zenity.OKLabel("Choose a folder"), zenity.CancelLabel("Later")) == nil {
 		t.doAddRoot()
 	}
@@ -256,7 +256,7 @@ func (t *trayApp) toggleWebRoots() {
 	} else {
 		t.webRoots.Check()
 	}
-	t.log.Printf("website may choose folders: %v", !cfg.LocalOnly)
+	t.log.Printf("website may remove folders: %v", !cfg.LocalOnly)
 	t.notifyAgent(false)
 }
 
@@ -281,9 +281,12 @@ func (t *trayApp) showDetails() {
 		fmt.Fprintf(&b, "  %s\n", r.Path)
 	}
 	if cfg.LocalOnly {
-		b.WriteString("Folders are chosen only on this computer.\n")
+		b.WriteString("The website cannot change them.\n")
 	} else {
-		b.WriteString("The website may choose folders.\n")
+		b.WriteString("The website may stop sharing them, never add one.\n")
+	}
+	if cfg.ExportPath != "" {
+		fmt.Fprintf(&b, "Export folder: %s\n", cfg.ExportPath)
 	}
 	b.WriteString("\nTools:\n")
 	for _, st := range doctor.Run(context.Background()) {

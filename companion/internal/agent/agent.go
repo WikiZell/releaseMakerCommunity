@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -57,7 +58,13 @@ type Agent struct {
 	// LoadRoots returns the approved folders; read again before each job and every 30 s,
 	// so folders added from the CLI or the tray apply at once.
 	LoadRoots func() []config.Root
-	// Manage lets the web app change the approved folders and install the tools; nil = never.
+	// ExportFolder is this computer's export folder and whether it was changed here since the
+	// server last heard of it; SetExportFolder stores the one the server has. Both optional.
+	ExportFolder    func() (path string, changed bool)
+	SetExportFolder func(path string)
+	// OnExportFolder is told when the server's export folder was stored.
+	OnExportFolder func()
+	// Manage lets the web app remove approved folders and install the tools; nil = never.
 	Manage  jobs.Manager
 	Logf    func(format string, args ...any)
 	OnState func(State, string)
@@ -204,6 +211,25 @@ func (a *Agent) session(ctx context.Context) error {
 	}
 
 	sentRemote := a.remote()
+	var ready atomic.Bool // the server said welcome and knows about export folders
+	var sentExport atomic.Value
+	syncExport := func() {
+		if !ready.Load() || a.ExportFolder == nil {
+			return
+		}
+		if path, changed := a.ExportFolder(); changed {
+			sentExport.Store(path)
+			_ = writeJSON(ctx, conn, map[string]any{"type": "exportFolder", "path": path})
+		}
+	}
+	keepExport := func(path string) {
+		if a.SetExportFolder != nil {
+			a.SetExportFolder(path)
+			if a.OnExportFolder != nil {
+				a.OnExportFolder()
+			}
+		}
+	}
 	go func() { // tell the web app what is running, at most once a second
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
@@ -245,11 +271,13 @@ func (a *Agent) session(ctx context.Context) error {
 					sentRoots, sentRemote = now, remote
 					_ = a.sendInfo(ctx, conn)
 				}
+				syncExport() // after the folders: the server checks it is inside them
 			case <-tick.C:
 				if now, remote := a.roots(), a.remote(); !reflect.DeepEqual(now, sentRoots) || remote != sentRemote {
 					sentRoots, sentRemote = now, remote
 					_ = a.sendInfo(ctx, conn)
 				}
+				syncExport()
 			}
 		}
 	}()
@@ -277,6 +305,25 @@ func (a *Agent) session(ctx context.Context) error {
 				if v, ok := c["version"].(string); ok {
 					a.serverVersion(a.lifetime(ctx), v)
 				}
+			}
+			if path, ok := msg["exportPath"].(string); ok {
+				ready.Store(true)
+				if a.ExportFolder != nil {
+					if _, changed := a.ExportFolder(); changed {
+						a.SettingsChanged() // chosen here while offline: this side wins
+					} else {
+						keepExport(path)
+					}
+				}
+			}
+		case "exportFolder":
+			if path, ok := msg["path"].(string); ok {
+				if a.ExportFolder != nil {
+					if now, changed := a.ExportFolder(); changed && sentExport.Load() != any(now) {
+						continue // chosen again here meanwhile: that choice is on its way
+					}
+				}
+				keepExport(path)
 			}
 		case "ping":
 			_ = writeJSON(ctx, conn, map[string]any{"type": "pong"})
@@ -394,12 +441,12 @@ func (a *Agent) cancelAll() {
 var JobKinds = []string{
 	"fs.list", "fs.stat", "fs.read", "fs.write", "fs.delete", "fs.hash",
 	"media.scan", "media.analyze", "media.frame", "media.ffprobe", "torrent.pieces",
-	"host.browse", "roots.add", "roots.remove", "tools.install", "companion.update",
+	"roots.remove", "tools.install", "companion.update",
 	"torrentclient.call",
 }
 
 // changesInfo are the jobs after which the server's view of this companion is refreshed.
-var changesInfo = map[string]bool{"roots.add": true, "roots.remove": true, "tools.install": true}
+var changesInfo = map[string]bool{"roots.remove": true, "tools.install": true}
 
 // Handle runs one job and returns its result; exported for tests.
 func Handle(ctx context.Context, env jobs.Env, kind string, params map[string]any, progress jobs.Progress) (map[string]any, error) {
@@ -426,10 +473,6 @@ func Handle(ctx context.Context, env jobs.Env, kind string, params map[string]an
 		return jobs.FSHash(ctx, env, params, progress)
 	case "torrent.pieces":
 		return jobs.TorrentPieces(ctx, env, params, progress)
-	case "host.browse":
-		return jobs.HostBrowse(ctx, env, params)
-	case "roots.add":
-		return jobs.RootsAdd(ctx, env, params)
 	case "roots.remove":
 		return jobs.RootsRemove(ctx, env, params)
 	case "tools.install":

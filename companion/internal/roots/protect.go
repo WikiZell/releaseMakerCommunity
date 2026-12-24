@@ -132,9 +132,3 @@ func Shareable(real string) error {
 	}
 	return nil
 }
-
-// Browsable reports whether the web app may list a folder when choosing what to share.
-func Browsable(real string) bool {
-	loadProtected()
-	return !inAny(real, protected) && !inAny(real, system)
-}
