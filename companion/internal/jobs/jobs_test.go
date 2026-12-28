@@ -3,10 +3,12 @@ package jobs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"releasemakercommunity/companion/internal/config"
 	"releasemakercommunity/companion/internal/roots"
@@ -75,6 +77,41 @@ func TestFSList(t *testing.T) {
 	}
 	if _, err := FSList(context.Background(), env, map[string]any{"path": 5}); code(err) != "bad_params" {
 		t.Fatalf("bad params: %v", err)
+	}
+}
+
+func TestLongFoldersAreCutAndSaySo(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now()
+	for i := 0; i < 6; i++ {
+		p := filepath.Join(root, fmt.Sprintf("file%d.mkv", i))
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		when := now.Add(time.Duration(i) * time.Hour) // the last names are the newest
+		if err := os.Chtimes(p, when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := Env{Roots: roots.New([]config.Root{{ID: "a", Path: root, Name: "Root"}})}
+	whole, err := FSList(context.Background(), env, map[string]any{"path": root})
+	if err != nil || whole["truncated"] != false || len(whole["entries"].([]map[string]any)) != 6 {
+		t.Fatalf("whole: %v %v", err, whole)
+	}
+	list, scan := maxListEntries, maxScanFiles
+	maxListEntries, maxScanFiles = 2, 4
+	t.Cleanup(func() { maxListEntries, maxScanFiles = list, scan })
+	cut, _ := FSList(context.Background(), env, map[string]any{"path": root})
+	entries := cut["entries"].([]map[string]any)
+	if cut["truncated"] != true || len(entries) != 2 || entries[0]["name"] != "file5.mkv" {
+		t.Fatalf("the newest stay: %v", cut)
+	}
+	if entries[0]["mtimeNs"].(int64) == 0 {
+		t.Fatal("the date is part of the list")
+	}
+	res, err := MediaScan(context.Background(), env, map[string]any{"folders": []any{root}})
+	if err != nil || res["truncated"] != true || len(names(res)) != 4 {
+		t.Fatalf("scan: %v %v", err, res)
 	}
 }
 

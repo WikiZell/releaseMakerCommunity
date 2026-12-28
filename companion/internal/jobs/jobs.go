@@ -24,12 +24,16 @@ import (
 
 // Limits that keep one job from flooding the connection.
 const (
-	MaxScanFiles      = 20000
-	MaxListEntries    = 5000
 	MaxOutputBytes    = 16 << 20
 	MediaInfoTimeout  = 10 * time.Minute
 	maxParamPaths     = 2000
 	maxParamPathBytes = 4096
+)
+
+// How many files and folders one answer describes (lower in the tests).
+var (
+	maxScanFiles   = 20000
+	maxListEntries = 5000
 )
 
 // Error is a job failure with a stable code the server shows to the user.
@@ -130,13 +134,10 @@ func FSList(_ context.Context, env Env, params map[string]any) (map[string]any, 
 	}
 	entries := []map[string]any{}
 	for _, d := range dirents {
-		if len(entries) >= MaxListEntries {
-			break
-		}
 		name := d.Name()
 		full := filepath.Join(real, name)
 		kind := "file"
-		var size int64
+		var size, changed int64
 		if d.Type()&fs.ModeSymlink != 0 {
 			target, _, err := env.Roots.Check(full) // a link may only point inside the roots
 			if err != nil {
@@ -146,16 +147,19 @@ func FSList(_ context.Context, env Env, params map[string]any) (map[string]any, 
 			if err != nil {
 				continue
 			}
+			changed = ti.ModTime().UnixNano()
 			if ti.IsDir() {
 				kind = "dir"
 			} else {
 				size = ti.Size()
 			}
-		} else if d.IsDir() {
-			kind = "dir"
-		} else if d.Type().IsRegular() {
+		} else if d.IsDir() || d.Type().IsRegular() {
+			if d.IsDir() {
+				kind = "dir"
+			}
+			// Already read together with the names on Windows; elsewhere one quick lookup.
 			if fi, err := d.Info(); err == nil {
-				size = fi.Size()
+				size, changed = fi.Size(), fi.ModTime().UnixNano()
 			}
 		} else {
 			continue // devices, sockets...
@@ -163,6 +167,9 @@ func FSList(_ context.Context, env Env, params map[string]any) (map[string]any, 
 		entry := map[string]any{"name": name, "path": full, "kind": kind}
 		if kind == "file" {
 			entry["size"] = size
+		}
+		if changed > 0 {
+			entry["mtimeNs"] = changed
 		}
 		entries = append(entries, entry)
 	}
@@ -172,13 +179,24 @@ func FSList(_ context.Context, env Env, params map[string]any) (map[string]any, 
 		}
 		return strings.ToLower(entries[i]["name"].(string)) < strings.ToLower(entries[j]["name"].(string))
 	})
+	// A huge folder is cut only now, so what is left out does not depend on the disk's order.
+	truncated := len(entries) > maxListEntries
+	if truncated {
+		sort.SliceStable(entries, func(i, j int) bool { return stamp(entries[i]) > stamp(entries[j]) })
+		entries = entries[:maxListEntries]
+	}
 	parent := ""
 	if up := filepath.Dir(real); up != real && env.Roots.Contains(up) {
 		parent = up
 	}
 	return map[string]any{
-		"path": real, "parent": parent, "rootId": root.ID, "entries": entries,
+		"path": real, "parent": parent, "rootId": root.ID, "entries": entries, "truncated": truncated,
 	}, nil
+}
+
+func stamp(entry map[string]any) int64 {
+	ns, _ := entry["mtimeNs"].(int64)
+	return ns
 }
 
 // media.scan -----------------------------------------------------------------
@@ -207,11 +225,17 @@ func MediaScan(ctx context.Context, env Env, params map[string]any) (map[string]
 	out := []map[string]any{}
 	skipped := []map[string]any{}
 	seen := map[string]bool{}
+	truncated := false
 	add := func(path string, info os.FileInfo) {
-		if !seen[path] && len(out) < MaxScanFiles {
-			seen[path] = true
-			out = append(out, fileEntry(path, info))
+		if seen[path] {
+			return
 		}
+		if len(out) >= maxScanFiles {
+			truncated = true
+			return
+		}
+		seen[path] = true
+		out = append(out, fileEntry(path, info))
 	}
 	for _, p := range files {
 		real, _, cerr := env.Roots.Check(p)
@@ -268,7 +292,7 @@ func MediaScan(ctx context.Context, env Env, params map[string]any) (map[string]
 				return nil
 			}
 			add(path, info)
-			if len(out) >= MaxScanFiles {
+			if truncated {
 				return fs.SkipAll
 			}
 			return nil
@@ -277,7 +301,7 @@ func MediaScan(ctx context.Context, env Env, params map[string]any) (map[string]
 			return nil, ctx.Err()
 		}
 	}
-	return map[string]any{"files": out, "folders": scanned, "skipped": skipped}, nil
+	return map[string]any{"files": out, "folders": scanned, "skipped": skipped, "truncated": truncated}, nil
 }
 
 // media.analyze --------------------------------------------------------------

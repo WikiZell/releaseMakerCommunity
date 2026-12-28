@@ -207,9 +207,13 @@ func (t *trayApp) ready() {
 				if loginItem.Checked() {
 					if err := autostart.Disable(); err == nil {
 						loginItem.Uncheck()
+					} else {
+						t.failed("Starting at sign-in could not be turned off", err)
 					}
 				} else if _, err := autostart.Enable(autostart.Tray); err == nil {
 					loginItem.Check()
+				} else {
+					t.failed("Starting at sign-in could not be turned on", err)
 				}
 			case <-t.unpair.ClickedCh:
 				go t.doUnpair()
@@ -311,7 +315,11 @@ func (t *trayApp) refreshRoots(cfg *config.Config) {
 	}
 	for i, it := range t.rootItems {
 		if i < len(cfg.Roots) {
-			it.SetTitle(cfg.Roots[i].Name + "  —  " + cfg.Roots[i].Path)
+			label := cfg.Roots[i].Name + "  —  " + cfg.Roots[i].Path
+			if i == len(t.rootItems)-1 && len(cfg.Roots) > len(t.rootItems) {
+				label = fmt.Sprintf("… and %d more (Settings → Details…)", len(cfg.Roots)-i)
+			}
+			it.SetTitle(label)
 			it.Show()
 		} else {
 			it.Hide()
@@ -351,6 +359,7 @@ func (t *trayApp) stopAgent() {
 		t.stop()
 		t.stop = nil
 	}
+	t.ag = nil // an update asked for now must not go through a stopped connection
 }
 
 func (t *trayApp) startAgent() {
@@ -409,6 +418,12 @@ func (t *trayApp) startAgent() {
 			t.setStatus("Another companion is connected for this computer")
 		}
 	}()
+}
+
+// failed tells the user what did not work, without blocking the menu.
+func (t *trayApp) failed(what string, err error) {
+	t.log.Printf("%s: %v", what, err)
+	go zenity.Error(what+":\n"+err.Error(), zenity.Title(title))
 }
 
 func accountLabel() string {

@@ -25,8 +25,10 @@ var activityLabels = map[string]string{
 	"media.ffprobe":  "Bitrate analysis",
 	"fs.hash":        "Checking files",
 	"torrent.pieces": "Hashing for the torrent",
-	"fs.write":       "Writing",
-	"tools.install":  "Installing ffmpeg and MediaInfo",
+
+	"torrentclient.create": "Creating the torrent in the client",
+	"fs.write":             "Writing",
+	"tools.install":        "Installing ffmpeg and MediaInfo",
 }
 
 // describe is the label of a job, or "" when it is not shown.

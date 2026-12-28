@@ -67,13 +67,18 @@ func do(ctx context.Context, method, url, token string, body any, out any) error
 	if resp.StatusCode >= 300 {
 		apiErr := &APIError{Status: resp.StatusCode}
 		var payload struct {
-			Detail struct {
-				Code    string `json:"code"`
-				Message string `json:"message"`
-			} `json:"detail"`
+			Detail json.RawMessage `json:"detail"`
 		}
 		if json.Unmarshal(data, &payload) == nil {
-			apiErr.Code, apiErr.Message = payload.Detail.Code, payload.Detail.Message
+			var detail struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(payload.Detail, &detail) == nil {
+				apiErr.Code, apiErr.Message = detail.Code, detail.Message
+			} else {
+				_ = json.Unmarshal(payload.Detail, &apiErr.Message) // a plain sentence
+			}
 		}
 		return apiErr
 	}
@@ -116,13 +121,21 @@ func WaitForApproval(ctx context.Context, server string, p *Pairing) (*Linked, e
 	interval := time.Duration(max(p.Interval, 1)) * time.Second
 	deadline := time.Now().Add(time.Duration(max(p.ExpiresIn, 60)) * time.Second)
 	body := map[string]string{"pairingId": p.PairingID, "pollSecret": p.PollSecret}
+	var lastErr error
 	for time.Now().Before(deadline) {
+		lastErr = nil
 		var res Linked
 		if err := do(ctx, http.MethodPost, server+"/api/device/pair/poll", "", body, &res); err != nil {
 			var apiErr *APIError
-			if errors.As(err, &apiErr) && apiErr.Status == http.StatusTooManyRequests {
+			switch {
+			case ctx.Err() != nil:
+				return nil, ctx.Err()
+			case !errors.As(err, &apiErr), apiErr.Status >= 500:
+				// The connection dropped or the server is restarting: the code is still good.
+				lastErr = err
+			case apiErr.Status == http.StatusTooManyRequests:
 				interval *= 2
-			} else {
+			default:
 				return nil, err
 			}
 		} else if res.Status == "approved" {
@@ -133,6 +146,9 @@ func WaitForApproval(ctx context.Context, server string, p *Pairing) (*Linked, e
 			return nil, ctx.Err()
 		case <-time.After(interval):
 		}
+	}
+	if lastErr != nil {
+		return nil, fmt.Errorf("the server did not answer: %w", lastErr)
 	}
 	return nil, errors.New("the code expired: start the pairing again")
 }
