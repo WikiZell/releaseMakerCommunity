@@ -357,6 +357,8 @@ func qbittorrentCall(ctx context.Context, params map[string]any) (map[string]any
 			}
 			out[key] = answer.Body
 		}
+		// Tells the server that "add" understands skipRoot.
+		out["canSkipRoot"] = true
 		return out, nil
 
 	case "add":
@@ -389,6 +391,11 @@ func qbittorrentCall(ctx context.Context, params map[string]any) (map[string]any
 			// The client has just hashed these very files: no second check.
 			fields["skip_checking"] = "true"
 			fields["contentLayout"] = "Original"
+		}
+		if boolParam(params, "skipRoot") {
+			// The torrent's own folder has another name on the disk: its content lies
+			// directly in the save path.
+			fields["contentLayout"] = "NoSubfolder"
 		}
 		if v, _ := params["savePath"].(string); v != "" {
 			folder, err := clientPath(params, "savePath")

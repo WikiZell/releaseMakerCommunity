@@ -116,8 +116,8 @@ downloaded, then in your PATH.
 
 ## Updates
 
-The companion always follows the server's version. When the server is updated, the
-companion:
+The web app and the companion have separate versions, both shown at the bottom of the menu.
+Most updates change only the web app. When a new companion is published, yours:
 
 1. waits until its running jobs are finished,
 2. downloads the new version for its system from this repository's releases,
@@ -125,7 +125,7 @@ companion:
    checksum — an update that does not check out is refused and nothing is changed,
 4. replaces its own two programs and restarts.
 
-**Devices** shows the companion's version next to the server's and the update's progress.
+**Devices** shows the companion's version, the new one if there is one, and the update's progress.
 **Update now** starts it at once. In the tray, the **Updates** menu does the same and has
 *Update automatically*, which you can turn off; `rmc-companion autoupdate off` does it from
 the command line, and `rmc-companion update` updates by hand.

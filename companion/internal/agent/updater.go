@@ -66,8 +66,8 @@ func (a *Agent) setUpdate(change func(*UpdateInfo)) {
 	}
 }
 
-// serverVersion is told the version the server runs (in its welcome message): the companion
-// follows it, so both sides always speak the same release.
+// serverVersion is told the companion version the server goes with (in its welcome message):
+// the companion follows it. The web app's own version is separate.
 func (a *Agent) serverVersion(ctx context.Context, v string) {
 	if !update.Valid(v) || !update.Newer(v, version.Version) {
 		a.setUpdate(func(u *UpdateInfo) {

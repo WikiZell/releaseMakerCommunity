@@ -77,6 +77,7 @@ func (f *fakeQbt) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"torrent": string(data), "category": r.FormValue("category"),
 			"paused": r.FormValue("paused"), "autoTMM": r.FormValue("autoTMM"),
 			"skip_checking": r.FormValue("skip_checking"), "savepath": r.FormValue("savepath"),
+			"contentLayout": r.FormValue("contentLayout"),
 		}
 		_, _ = io.WriteString(w, "Ok.")
 	case "/api/v2/torrents/info":
@@ -220,11 +221,27 @@ func TestQbittorrentProbeAddStartRemove(t *testing.T) {
 	}
 	want := map[string]string{
 		"torrent": "d4:infod4:name1:aee", "category": "movies", "paused": "true",
-		"autoTMM": "true", "skip_checking": "false",
+		"autoTMM": "true", "skip_checking": "false", "contentLayout": "",
 	}
 	for k, v := range want {
 		if fake.added[k] != v {
 			t.Fatalf("add %s = %q, want %q", k, fake.added[k], v)
+		}
+	}
+
+	// A torrent whose folder has another name on the disk: only its content is looked for.
+	if out["canSkipRoot"] != true {
+		t.Fatalf("probe does not announce skipRoot: %v", out)
+	}
+	for _, hashedHere := range []bool{false, true} {
+		if _, err := call(t, srv, "add", map[string]any{
+			"torrent": torrent, "category": "movies", "skipRoot": true, "savePath": "/data/movies/x",
+			"hashedHere": hashedHere,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if fake.added["contentLayout"] != "NoSubfolder" || fake.added["savepath"] != "/data/movies/x" {
+			t.Fatalf("skipRoot: %v", fake.added)
 		}
 	}
 

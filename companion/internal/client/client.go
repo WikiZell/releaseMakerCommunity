@@ -155,13 +155,18 @@ func GetMe(ctx context.Context, server, token string) (*Me, error) {
 	return &me, nil
 }
 
-// ServerVersion is the version the server runs (its health check says it).
+// ServerVersion is the companion version the server goes with (its health check says it). The
+// web app has a version of its own; older servers had one for both.
 func ServerVersion(ctx context.Context, server string) (string, error) {
 	var out struct {
-		Version string `json:"version"`
+		Version   string `json:"version"`
+		Companion string `json:"companion"`
 	}
 	if err := do(ctx, http.MethodGet, server+"/api/health", "", nil, &out); err != nil {
 		return "", err
+	}
+	if out.Companion != "" {
+		return out.Companion, nil
 	}
 	return out.Version, nil
 }
